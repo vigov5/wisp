@@ -56,6 +56,10 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class UsbAoaChannel(private val context: Context) {
 
+    /// The activity that can show the VPN consent dialog, when there is one.
+    var activity: Activity? = null
+
+
     companion object {
         // This class drives USB state machines across two phones, so a failure
         // on one end is only diagnosable from its own logcat. `adb logcat -s
@@ -467,7 +471,7 @@ class UsbAoaChannel(private val context: Context) {
             result.success(true)
             return
         }
-        val activity = context as? Activity
+        val activity = activity
         if (activity == null) {
             result.error("NO_ACTIVITY", "Cannot request VPN consent without an activity", null)
             return
@@ -614,26 +618,20 @@ class UsbAoaChannel(private val context: Context) {
 
     // Hold a wake lock (reusing the transfer keepalive FGS) while the cable
     // tunnel is up, so the pump keeps running with the screen off.
+    // Called from the link's own threads, while the service's state belongs to
+    // the main one.
     private fun startKeepalive() {
-        val intent = Intent(context, TransferKeepaliveService::class.java)
-            .putExtra(TransferKeepaliveService.EXTRA_TITLE, "Wisp USB cable")
-            .putExtra(TransferKeepaliveService.EXTRA_BODY, "Direct transfer over USB is active")
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+        mainHandler.post {
+            TransferKeepaliveService.showTransfer(
+                context,
+                "Wisp USB cable",
+                "Direct transfer over USB is active",
+            )
         }
     }
 
     private fun stopKeepalive() {
-        runCatching {
-            context.startService(
-                Intent(context, TransferKeepaliveService::class.java)
-                    .setAction(TransferKeepaliveService.ACTION_STOP),
-            )
-        }
+        mainHandler.post { TransferKeepaliveService.endTransfer() }
     }
 
     /**

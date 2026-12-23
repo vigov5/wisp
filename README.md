@@ -52,7 +52,10 @@ It is designed to feel as simple as AirDrop, but without being limited to Apple 
   Open the page in any modern browser to **send and receive** — text, links, files, or a whole folder (folders arrive as a single `.zip`) — no install, no account. It talks the same protocol as the native apps, so browser ↔ phone ↔ desktop all interoperate. File bytes ride an encrypted peer-to-peer relay and never touch the page or any server. Includes a light/dark theme toggle. (Browser transfers are relay-only and held in tab memory, so LAN/QR/USB and very large files stay in the native apps.)
 
 - **Saved devices**
-  After a successful transfer, the other device shows up in a "Recent" list so you can pick it again without re-scanning or re-typing a code. Give saved devices your own nicknames (pinned to their key). (Auto-approve / trusted-device flow is on the roadmap.)
+  After a successful transfer, the other device shows up in a "Recent" list so you can pick it again without re-scanning or re-typing a code. Give saved devices your own nicknames (pinned to their key). Mark one as trusted and its files are accepted without asking.
+
+- **Receive in the background (Android)**
+  Turn on "Receive in the background" in Settings to receive files even when Wisp is closed, including after a restart. You accept or decline from a notification. Files from trusted devices are saved without asking. This is off by default because it uses more battery and Android requires a notification to stay visible.
 
 - **Back up your identity**
   Export and restore your device's secret key, so you can move your Wisp identity to a new device or keep your saved-device relationships after a reinstall.
@@ -140,9 +143,9 @@ Some of the things planned next:
 - [x] Offline QR pairing
 - [x] No-install web app (send & receive in the browser)
 - [x] Publish the Android app on Google Play
-- [ ] Trusted devices with auto-approve (skip the accept prompt on known peers)
+- [x] Trusted devices with auto-approve (skip the accept prompt on known peers)
 - [ ] Dark / light theme in the native apps _(already in the web app)_
-- [ ] Keep Wisp listening in the background
+- [x] Keep Wisp listening in the background
 - [ ] Set up desktop distribution through package managers
 - [ ] Add iOS support
 

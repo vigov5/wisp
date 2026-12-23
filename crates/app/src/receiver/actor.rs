@@ -363,6 +363,10 @@ pub(super) async fn run_receiver_actor(
                         // `sender_name`; surfacing it rendered a bogus "Unknown
                         // sender" failed-transfer card for a transfer the user
                         // never saw begin.  Suppress those.
+                        //
+                        // Likewise a sender turned away because another offer is
+                        // being decided or received: listeners follow one offer
+                        // at a time and would take this for the end of that one.
                         let tracked = runtime.handle_offer_finished(offer_id);
                         current_offer.follow(&runtime);
                         let identified_sender = !final_event.sender_name.trim().is_empty();
@@ -370,7 +374,8 @@ pub(super) async fn run_receiver_actor(
                             || (matches!(
                                 phase,
                                 ReceiverOfferPhase::Failed | ReceiverOfferPhase::Declined
-                            ) && identified_sender)
+                            ) && identified_sender
+                                && !runtime.is_occupied())
                         {
                             let _ = event_tx.send(ReceiverEvent::OfferUpdated(final_event));
                         }

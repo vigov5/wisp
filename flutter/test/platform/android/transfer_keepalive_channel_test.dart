@@ -18,6 +18,7 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           invocations.add(call);
           if (call.method == 'isIgnoringBatteryOptimizations') return true;
+          if (call.method == 'setListening') return true;
           return null;
         });
   });
@@ -74,6 +75,12 @@ void main() {
         'title': 'Wisp sending',
         'body': '5 MB / 10 MB',
       });
+    });
+
+    test('setListening forwards the flag and returns the reply', () async {
+      expect(await TransferKeepalive.setListening(enabled: true), isTrue);
+      expect(invocations.single.method, 'setListening');
+      expect(invocations.single.arguments, {'enabled': true});
     });
 
     test('stop invokes stop method', () async {

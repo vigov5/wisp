@@ -8,90 +8,111 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 
-/// Foreground service that keeps an active iroh transfer alive when the screen
-/// locks or the app is backgrounded. Holds a partial wake lock + Wi-Fi
-/// high-performance lock for the lifetime of the service. Idempotent on
-/// repeated start commands; updating notification text does not re-acquire
-/// the locks.
+/// Foreground service that keeps Wisp running when it is not on screen, in two
+/// independent states:
+///
+///  * **transferring** — a transfer is active. Holds a partial wake lock and a
+///    Wi-Fi low-latency lock.
+///  * **listening** — the user asked to receive in the background. Holds a
+///    partial wake lock, watches for network changes, and comes back after the
+///    process is killed, starting Dart with no activity.
+///
+/// It stops when neither applies. One service rather than two because Android 12+
+/// refuses to start a foreground service from the background, which is where an
+/// incoming transfer finds a listening app; here that is only a state change.
 class TransferKeepaliveService : Service() {
 
     companion object {
-        const val NOTIFICATION_ID = 4711
-        const val CHANNEL_ID = "wisp_transfer"
-        const val ACTION_STOP = "dev.vigov5.wisp.TRANSFER_STOP"
-        const val EXTRA_TITLE = "title"
-        const val EXTRA_BODY = "body"
+        private const val NOTIFICATION_ID = 4711
+        private const val CHANNEL_ID = "wisp_transfer"
+        private const val ACTION_STOP = "dev.vigov5.wisp.TRANSFER_STOP"
+        private const val ACTION_SYNC = "dev.vigov5.wisp.SYNC"
+        private const val ACTION_DISABLE_LISTENING = "dev.vigov5.wisp.DISABLE_LISTENING"
+        private const val TAG = "WispKeepalive"
 
-        // True between startForeground() and onDestroy().  Read from the
-        // main thread only (service callbacks and the method-channel
-        // handler both run there), but marked volatile so a stale value can
-        // never survive a thread hand-off.
-        @Volatile
-        private var foreground: Boolean = false
+        // Written by Dart's shared_preferences plugin (SettingsRepository), read
+        // here because a restart by the system or by a reboot has no Dart yet.
+        private const val FLUTTER_PREFS = "FlutterSharedPreferences"
+        private const val LISTENING_PREF = "flutter.settings.receive_in_background"
 
-        /// True from the moment `startForegroundService()` is called until the
-        /// service is destroyed — which is a *wider* window than [foreground].
-        ///
-        /// The gap between the two is where the process gets killed. The
-        /// framework arms its "must call startForeground() within ~5s" deadline
-        /// at `startForegroundService()`, but `onStartCommand` (where we satisfy
-        /// it) has not necessarily run yet. A `stopService()` landing inside
-        /// that gap destroys the service without ever satisfying the deadline,
-        /// and the framework still kills the process for missing it.
-        ///
-        /// Rare in ordinary use, because `onStartCommand` normally runs within
-        /// milliseconds. Reliable to hit when a transfer starts and ends almost
-        /// at once — accepting an offer whose sender has already cancelled does
-        /// exactly that.
-        @Volatile
-        private var startRequested: Boolean = false
+        private class TransferText(val title: String, val body: String)
 
-        /// Records that a start has been asked for. Call immediately before
-        /// `startForegroundService()`.
-        fun noteStartRequested() {
-            startRequested = true
+        // The service once `onStartCommand` has run, until it asks to stop.
+        private var instance: TransferKeepaliveService? = null
+
+        // What the service should be doing. Kept here rather than passed in the
+        // start intent, so a transfer that ends before `onStartCommand` runs is
+        // simply gone by the time it does.
+        private var transfer: TransferText? = null
+
+        /// Whether background receiving is on in this process.
+        var listening = false
+            private set
+
+        val transferring: Boolean
+            get() = transfer != null
+
+        fun isListeningEnabled(context: Context): Boolean =
+            context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(LISTENING_PREF, false)
+
+        /// Turns background receiving on or off. Returns false when the platform
+        /// refused to start the service.
+        fun setListening(context: Context, enabled: Boolean): Boolean {
+            if (enabled == listening) return true
+            listening = enabled
+            if (!enabled) {
+                instance?.applyState()
+                return true
+            }
+            // Started even when already running for a transfer: only the return
+            // value of `onStartCommand` makes it sticky.
+            return start(context).also { if (!it) listening = false }
         }
 
-        /// True while a stop must be routed through [ACTION_STOP] rather than
-        /// `stopService()`, so `onStartCommand` gets to call `startForeground()`
-        /// before the service goes away.
-        fun needsForegroundHandshakeBeforeStop(): Boolean = startRequested
+        fun showTransfer(context: Context, title: String, body: String) {
+            transfer = TransferText(title, body)
+            val running = instance
+            if (running != null) running.applyState() else start(context)
+        }
 
-        /// Re-posts the ongoing notification with new text for an
-        /// already-running service, WITHOUT going through
-        /// `startForegroundService()`.
-        ///
-        /// This is the whole point of the method: every
-        /// `startForegroundService()` opens a fresh ~5s window in which the
-        /// framework demands a matching `startForeground()`, and punishes a
-        /// miss with `ForegroundServiceDidNotStartInTimeException` — a hard
-        /// process kill (seen in the field, v2.1.0).  Progress ticks fire
-        /// about once a second for the life of a transfer, so routing them
-        /// through the service start armed one of those deadlines per second,
-        /// and a long send is exactly when the main thread is least able to
-        /// meet one.  Notifying directly keeps the text live and arms nothing.
-        ///
-        /// Returns false when the service is not running, so the caller can
-        /// fall back to actually starting it.
-        fun postUpdate(context: Context, title: String, body: String): Boolean {
-            if (!foreground) return false
-            return try {
-                ensureNotificationChannel(context)
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
-                    as NotificationManager
-                nm.notify(NOTIFICATION_ID, buildNotification(context, title, body))
-                true
-            } catch (_: SecurityException) {
-                // POST_NOTIFICATIONS denied — the service keeps running with
-                // whatever text it last showed; only the label goes stale.
-                true
-            }
+        /// Never `stopService()`: the framework's "must call startForeground()
+        /// within ~5s" deadline is armed at `startForegroundService()`, and
+        /// destroying the service before `onStartCommand` has satisfied it is
+        /// still a miss: a hard process kill with
+        /// ForegroundServiceDidNotStartInTimeException. It bites when a transfer
+        /// starts and stops almost at once: accepting an offer whose sender had
+        /// already cancelled crashed the receiver on the tap. With a start still
+        /// pending there is nothing to do here; `onStartCommand` enters the
+        /// foreground, finds no transfer, and stops itself.
+        fun endTransfer() {
+            transfer = null
+            instance?.applyState()
+        }
+
+        private fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, TransferKeepaliveService::class.java).setAction(ACTION_SYNC),
+            )
+            true
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException: asked from the
+            // background without an exemption.
+            Log.w(TAG, "foreground service refused: ${e.message}")
+            false
         }
 
         private fun ensureNotificationChannel(context: Context) {
@@ -104,48 +125,35 @@ class TransferKeepaliveService : Service() {
                 "Wisp transfer",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Keeps active file transfers running while the screen is off."
+                description = "Shown while files are transferring or Wisp is receiving in the background."
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
         }
 
-        private fun buildNotification(
-            context: Context,
-            title: String,
-            body: String,
-        ): Notification {
-            val stopIntent = Intent(context, TransferKeepaliveService::class.java)
-                .setAction(ACTION_STOP)
-            val stopPi = PendingIntent.getService(
+        private fun buildNotification(context: Context): Notification {
+            val active = transfer
+            val (label, action) = if (active == null && listening) {
+                "Turn off" to ACTION_DISABLE_LISTENING
+            } else {
+                "Stop" to ACTION_STOP
+            }
+            val actionIntent = PendingIntent.getService(
                 context,
                 0,
-                stopIntent,
+                Intent(context, TransferKeepaliveService::class.java).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
 
-            val launchIntent = context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-            val launchPi = launchIntent?.let {
-                PendingIntent.getActivity(
-                    context,
-                    1,
-                    it,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            }
-
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setSmallIcon(R.mipmap.launcher_icon)
+                .setContentTitle(active?.title ?: "Wisp")
+                .setContentText(active?.body ?: if (listening) "Ready to receive files" else "")
+                .setSmallIcon(R.drawable.ic_stat_wisp)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(0, "Stop", stopPi)
-            if (launchPi != null) {
-                builder.setContentIntent(launchPi)
-            }
+                .setContentIntent(TransferNotifications.openAppIntent(context))
+                .addAction(0, label, actionIntent)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             }
@@ -155,7 +163,10 @@ class TransferKeepaliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var locksHeld: Boolean = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    // Null until startForeground() has succeeded.
+    private var foregroundType: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -165,63 +176,139 @@ class TransferKeepaliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> transfer = null
+            ACTION_DISABLE_LISTENING -> disableListening()
+            // The system restarted a listening service after killing the process.
+            null -> listening = isListeningEnabled(this)
+        }
         // Android 12+ kills the process with ForegroundServiceDidNotStartInTime
         // if `startForegroundService()` is followed by anything other than
-        // `startForeground()` within ~5s.  Even when handling ACTION_STOP,
-        // the framework counts the service as "started as FGS" the moment
-        // it was launched via startForegroundService(), so we MUST call
-        // startForeground() before stopping — otherwise the system kills us.
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Wisp"
-        val body = intent?.getStringExtra(EXTRA_BODY) ?: ""
-        val notif = buildNotification(this, title, body)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            @Suppress("DEPRECATION")
-            startForeground(NOTIFICATION_ID, notif)
+        // `startForeground()` within ~5s, so this has to happen even when the
+        // command is about to stop the service.
+        if (!enterForeground()) {
+            listening = false
+            transfer = null
         }
-        foreground = true
+        instance = this
+        applyState()
+        return if (listening) START_STICKY else START_NOT_STICKY
+    }
 
-        if (intent?.action == ACTION_STOP) {
+    // "Turn off" on the notification. The setting is written here as well as by
+    // Dart: with no activity the engine goes away before Dart could save it.
+    private fun disableListening() {
+        listening = false
+        getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(LISTENING_PREF, false).apply()
+        WispEngine.bridge?.notifyListeningDisabled()
+        WispEngine.releaseIfUnused()
+    }
+
+    private fun applyState() {
+        if (listening || transferring) {
+            // Re-posting is a plain notify unless the type has to change: every
+            // `startForegroundService()` would arm a fresh ~5s deadline, once a
+            // second for the life of a transfer (field crash, v2.1.0).
+            if (foregroundType != wantedType()) enterForeground() else postNotification()
+        }
+        setWakeLockHeld(listening || transferring)
+        setWifiLockHeld(transferring)
+        setWatchingNetwork(listening)
+        if (listening) {
+            WispEngine.startDart(this)
+        } else if (!transferring) {
+            instance = null
             stopSelf()
-            return START_NOT_STICKY
         }
+    }
 
-        if (!locksHeld) {
-            acquireLocks()
-            locksHeld = true
+    // `dataSync` is capped at 6 h a day and barred from boot on Android 15+, so
+    // listening runs as `connectedDevice`: it exists to talk to other devices
+    // over the network.
+    private fun wantedType(): Int = when {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> 0
+        listening -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    }
+
+    private fun enterForeground(): Boolean = try {
+        val type = wantedType()
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(this), type)
+        foregroundType = type
+        true
+    } catch (e: Exception) {
+        // A sticky restart happens in the background, where Android 12+ may
+        // refuse; the battery-optimisation exemption is what lifts that.
+        Log.w(TAG, "could not enter the foreground: ${e.message}")
+        false
+    }
+
+    private fun postNotification() {
+        try {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIFICATION_ID, buildNotification(this))
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS denied.
         }
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        foreground = false
-        startRequested = false
-        releaseLocks()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-        } catch (_: IllegalStateException) {
-            // Framework already tore the FGS down; nothing to clean up.
-        }
+        if (instance === this) instance = null
+        setWakeLockHeld(false)
+        setWifiLockHeld(false)
+        setWatchingNetwork(false)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
-    private fun acquireLocks() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wisp:transfer-cpu").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
+    // iroh does not detect network changes on Android. Without this it keeps
+    // using the old network's sockets and senders cannot reach the device.
+    private fun setWatchingNetwork(watch: Boolean) {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val current = networkCallback
+        if (watch && current == null) {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = WispNative.onNetworkChanged()
 
-        val appContext = applicationContext
+                override fun onLinkPropertiesChanged(
+                    network: Network,
+                    linkProperties: LinkProperties,
+                ) = WispNative.onNetworkChanged()
+
+                override fun onLost(network: Network) = WispNative.onNetworkChanged()
+            }
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } else if (!watch && current != null) {
+            manager.unregisterNetworkCallback(current)
+            networkCallback = null
+        }
+    }
+
+    private fun setWakeLockHeld(held: Boolean) {
+        if (held && wakeLock == null) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wisp:transfer-cpu").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } else if (!held) {
+            wakeLock?.takeIf { it.isHeld }?.release()
+            wakeLock = null
+        }
+    }
+
+    private fun setWifiLockHeld(held: Boolean) {
+        if (!held) {
+            wifiLock?.takeIf { it.isHeld }?.release()
+            wifiLock = null
+            return
+        }
+        if (wifiLock != null) return
         // Null on devices without Wi-Fi (android.hardware.wifi is optional);
-        // the wake lock above is then the whole keepalive.
-        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        // the wake lock is then the whole keepalive.
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
         // WIFI_MODE_FULL_HIGH_PERF is deprecated at API 29 in favour of
         // WIFI_MODE_FULL_LOW_LATENCY. Both branches here used to name the
         // deprecated constant, so on every device Wisp actually ships to the
@@ -241,22 +328,5 @@ class TransferKeepaliveService : Service() {
             setReferenceCounted(false)
             acquire()
         }
-    }
-
-    private fun releaseLocks() {
-        if (!locksHeld) return
-        try {
-            wakeLock?.takeIf { it.isHeld }?.release()
-        } catch (_: RuntimeException) {
-            // ignore double release
-        }
-        try {
-            wifiLock?.takeIf { it.isHeld }?.release()
-        } catch (_: RuntimeException) {
-            // ignore double release
-        }
-        wakeLock = null
-        wifiLock = null
-        locksHeld = false
     }
 }

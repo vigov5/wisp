@@ -679,6 +679,32 @@ async fn an_offer_that_timed_out_is_not_offered_again() -> AppResult<()> {
     Ok(())
 }
 
+/// Listeners follow one offer at a time, so the end of a turned-away one would
+/// read as the end of the offer still waiting for an answer.
+#[tokio::test]
+async fn a_turned_away_offer_is_not_reported_while_another_is_pending() -> AppResult<()> {
+    let Some(service) = try_start_service().await? else {
+        return Ok(());
+    };
+
+    let _first = prepare_offer(&service, 1, "Laptop").await;
+    settle(&service).await;
+    let mut events = service.subscribe_events();
+    let _second = prepare_offer(&service, 2, "Desktop").await;
+    finish_offer(&service, 2, ReceiverOfferPhase::Declined).await;
+    settle(&service).await;
+
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, ReceiverEvent::OfferUpdated(_)),
+            "unexpected {event:?}",
+        );
+    }
+
+    service.shutdown().await?;
+    Ok(())
+}
+
 /// A second sender is turned away while an offer is pending; it must not
 /// take the first one's place in the replay.
 #[tokio::test]

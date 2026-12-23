@@ -334,6 +334,7 @@ class FakeReceiverServiceSource implements ReceiverServiceSource {
     required bool accept,
     List<String> transferPaths = const [],
     String? collectionHash,
+    bool Function()? isWithdrawn,
   }) async {
     lastRespondToOfferAccept = accept;
     lastRespondToOfferCollectionHash = collectionHash;

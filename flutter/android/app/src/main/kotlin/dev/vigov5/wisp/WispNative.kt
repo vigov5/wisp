@@ -37,6 +37,30 @@ object WispNative {
         }
     }
 
+    /// The default network came, went or changed address. No-op until Dart has
+    /// started the receiver.
+    fun onNetworkChanged() {
+        if (installed) notifyNetworkChanged()
+    }
+
+    fun onEngineStarting() {
+        if (installed) engineStarting()
+    }
+
+    /// Stops accepting senders. The next launch starts a new receiver.
+    fun onEngineDestroyed() {
+        if (installed) stopReceiver()
+    }
+
+    @JvmStatic
+    private external fun notifyNetworkChanged()
+
+    @JvmStatic
+    private external fun engineStarting()
+
+    @JvmStatic
+    private external fun stopReceiver()
+
     @JvmStatic
     private external fun installAndroidContext(context: Context)
 }

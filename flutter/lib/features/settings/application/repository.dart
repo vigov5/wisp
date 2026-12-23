@@ -14,6 +14,8 @@ const String _minimizeToTrayKey = 'settings.minimize_to_tray';
 const String _launchAtStartupKey = 'settings.launch_at_startup';
 const String _keepScreenOnKey = 'settings.keep_screen_on_transfer';
 const String _autoAcceptTrustedKey = 'settings.auto_accept_trusted';
+// Also read natively, by TransferKeepaliveService, to resume after a reboot.
+const String _receiveInBackgroundKey = 'settings.receive_in_background';
 const String _contextMenuPromptedKey = 'settings.context_menu_prompted';
 
 class SettingsRepository {
@@ -74,6 +76,7 @@ class SettingsRepository {
       _autoAcceptTrustedKey,
       settings.autoAcceptTrustedDevices,
     );
+    await prefs.setBool(_receiveInBackgroundKey, settings.receiveInBackground);
   }
 
   /// Whether the one-time "add Wisp to the right-click menu?" prompt has been
@@ -108,6 +111,7 @@ class SettingsRepository {
       // already opt-in-per-device behaviour, so an absent key means "not
       // disabled". No trusted devices exist on such installs anyway.
       autoAcceptTrustedDevices: prefs.getBool(_autoAcceptTrustedKey) ?? true,
+      receiveInBackground: prefs.getBool(_receiveInBackgroundKey) ?? false,
     );
   }
 }

@@ -62,4 +62,21 @@ void main() {
     // the reader would mask a missing write and make "off" un-persistable.
     expect((await repo.loadOrCreate()).keepScreenOnDuringTransfer, isFalse);
   });
+
+  test('receiveInBackground is off by default and round-trips', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final repo = SettingsRepository(
+      prefs: prefs,
+      randomDeviceName: () => 'Rusty Ridge',
+      defaultDownloadRoot: '/tmp/Wisp',
+    );
+    final seeded = await repo.loadOrCreate();
+    expect(seeded.receiveInBackground, isFalse);
+
+    await repo.save(seeded.copyWith(receiveInBackground: true));
+
+    expect((await repo.loadOrCreate()).receiveInBackground, isTrue);
+    // TransferKeepaliveService reads this exact key after a reboot.
+    expect(prefs.getBool('settings.receive_in_background'), isTrue);
+  });
 }

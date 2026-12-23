@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../settings_providers.dart';
 import 'state.dart';
 import '../../receive/application/service.dart';
+import '../../../platform/android/transfer_keepalive_channel.dart';
 import '../../../platform/desktop_integration.dart';
 
 final settingsControllerProvider =
@@ -123,6 +124,20 @@ class SettingsController extends Notifier<SettingsState> {
     final next = state.settings.copyWith(autoAcceptTrustedDevices: enabled);
     state = state.copyWith(settings: next);
     await ref.read(settingsRepositoryProvider).save(next);
+  }
+
+  /// Android only. Turns receiving in the background on/off, live-applied.
+  /// Returns false, leaving the setting off, when the platform refused to start
+  /// the background service.
+  Future<bool> setReceiveInBackground(bool enabled) async {
+    final applied = await TransferKeepalive.setListening(enabled: enabled);
+    final value = enabled && applied;
+    if (state.settings.receiveInBackground != value) {
+      final next = state.settings.copyWith(receiveInBackground: value);
+      state = state.copyWith(settings: next);
+      await ref.read(settingsRepositoryProvider).save(next);
+    }
+    return value == enabled;
   }
 
   /// Desktop only. Turns minimize-to-tray on/off, persists it, and applies the

@@ -35,10 +35,15 @@ abstract class ReceiverServiceSource {
   /// [transferPaths] is the offer's file list. Android uses it to create each
   /// destination before the transfer starts, so the bytes land in their final
   /// home rather than being staged and copied; other platforms ignore it.
+  ///
+  /// Creating those destinations can take seconds. [isWithdrawn] is asked
+  /// afterwards, because the receiver core accepts whichever offer is pending
+  /// by then: if the sender has left, that may be somebody else's.
   Future<void> respondToOffer({
     required bool accept,
     List<String> transferPaths = const [],
     String? collectionHash,
+    bool Function()? isWithdrawn,
   });
 
   /// Saves received inline text as a `.txt` to the user-visible destination and

@@ -296,6 +296,70 @@ pub fn poll_receiver_registration() -> ReceiverPollStart {
     })
 }
 
+/// Rebinds the receiver to the current network and re-confirms its pairing code.
+///
+/// netwatch has no route monitor on Android, so iroh only learns about a change
+/// of network when told.
+#[cfg(target_os = "android")]
+pub(crate) fn notify_network_changed() {
+    let Some(service) = current_service() else {
+        return;
+    };
+    RUNTIME.spawn(async move {
+        service.endpoint().network_change().await;
+        let _ = service.poll_registration().await;
+    });
+}
+
+#[cfg(target_os = "android")]
+static ENGINE_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called before a new Flutter engine starts Dart.
+#[cfg(target_os = "android")]
+pub(crate) fn engine_starting() {
+    ENGINE_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Takes this device off the network once no Dart is left to answer offers.
+///
+/// The process outlives the Flutter engine, and a receiver left running in it
+/// would keep accepting senders who then wait for an answer that cannot come.
+#[cfg(target_os = "android")]
+pub(crate) fn stop_receiver() {
+    ENGINE_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Taken here rather than in the task, so a relaunch cannot pick up the
+    // service that is about to stop.
+    let take = || {
+        RECEIVER_STATE
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+    };
+    let state = take();
+    RUNTIME.spawn(async move {
+        let _guard = RECEIVER_SERVICE_LOCK.lock().await;
+        // The service may still have been starting above. By now it has, unless
+        // a relaunch already wants it.
+        let state = state.or_else(|| {
+            if ENGINE_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+                None
+            } else {
+                take()
+            }
+        });
+        let Some(state) = state else {
+            return;
+        };
+        if let Some(task) = state.updates_task {
+            task.abort();
+        }
+        if let Some(task) = state.pairing_task {
+            task.abort();
+        }
+        let _ = state.service.shutdown().await;
+    });
+}
+
 pub fn set_receiver_discoverable(
     enabled: bool,
 ) -> Result<(), crate::api::error::UserFacingErrorData> {

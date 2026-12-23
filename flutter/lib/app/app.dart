@@ -60,7 +60,9 @@ class _WispAppState extends ConsumerState<WispApp> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
       GlobalKey<ScaffoldMessengerState>();
   bool _discoverableEnabled = false;
-  bool _isForeground = true;
+  // False when Android started the engine with no activity (after a reboot).
+  bool _isForeground =
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.detached;
   // True while the USB-cable IP tunnel is up. Forces discoverability on so the
   // device advertises over the cable and EITHER phone can send to the other
   // (the cable peer is found via unicast discovery to the tunnel gateway).
@@ -327,7 +329,8 @@ class _WispAppState extends ConsumerState<WispApp> with WidgetsBindingObserver {
 
   // Receiver LAN discovery follows the Settings "discoverable" toggle and the
   // app's foreground state — NOT the current route. As long as the user keeps
-  // discovery on and the app is foreground, this device advertises on every
+  // discovery on and the app is foreground (or receiving in the background is
+  // on), this device advertises on every
   // screen (Home, Send composer, Settings…), so a sender can always find it.
   // This is what makes PC→phone work over an offline link like USB tethering:
   // the phone stays discoverable instead of going dark the moment it leaves
@@ -341,13 +344,13 @@ class _WispAppState extends ConsumerState<WispApp> with WidgetsBindingObserver {
   // `setDiscoverable(true)` is cheap — Rust keeps an existing advertisement
   // alive instead of rebuilding it.
   void _applyDiscoverability() {
+    final settings = ref.read(settingsControllerProvider).settings;
+    final reachable = _isForeground || settings.receiveInBackground;
     // The cable tunnel forces discoverability (even if the Settings default is
     // off, or the app isn't foreground) so a freshly-plugged cable lets either
     // side send without the user toggling anything.
     final wanted =
-        (ref.read(settingsControllerProvider).settings.discoverableByDefault &&
-            _isForeground) ||
-        _usbCableTunnelUp;
+        (settings.discoverableByDefault && reachable) || _usbCableTunnelUp;
     if (wanted != _discoverableEnabled) {
       _discoverableEnabled = wanted;
       debugPrint('[app] receiver discovery ${wanted ? 'enabled' : 'disabled'}');
@@ -356,10 +359,10 @@ class _WispAppState extends ConsumerState<WispApp> with WidgetsBindingObserver {
     // Android filters inbound multicast unless an app holds the Wi-Fi
     // multicast lock, so without it this device can announce itself but never
     // hear a peer's query or announcement — LAN discovery fails in both
-    // directions. Tied to foreground rather than to `wanted`, because browsing
+    // directions. Tied to `reachable` rather than to `wanted`, because browsing
     // for other devices needs it just as much as answering queries does, and a
     // user who turned off "discoverable" can still scan from the send screen.
-    unawaited(MulticastLock.setHeld(held: _isForeground));
+    unawaited(MulticastLock.setHeld(held: reachable));
   }
 
   @override
@@ -434,7 +437,8 @@ class _WispAppState extends ConsumerState<WispApp> with WidgetsBindingObserver {
     // the device silently un-advertised. See `_applyDiscoverability`.
     ref.listen(
       settingsControllerProvider.select(
-        (s) => s.settings.discoverableByDefault,
+        (s) =>
+            (s.settings.discoverableByDefault, s.settings.receiveInBackground),
       ),
       (_, _) => _applyDiscoverability(),
     );
