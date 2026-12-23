@@ -366,15 +366,18 @@ impl ReceiverRuntime {
         Ok(())
     }
 
+    pub(super) fn is_occupied(&self) -> bool {
+        matches!(
+            self.offer_state,
+            OfferState::Pending(_) | OfferState::Receiving { .. }
+        )
+    }
+
     pub(super) fn handle_offer_prepared(&mut self, run: ReceiverRun) -> bool {
         // `Connecting` is this same session graduating to a real offer, so it's
         // not "busy" — only a Pending/Receiving offer (a different, already
         // tracked transfer) blocks a new one.
-        let occupied = matches!(
-            self.offer_state,
-            OfferState::Pending(_) | OfferState::Receiving { .. }
-        );
-        if occupied {
+        if self.is_occupied() {
             let state_label = match &self.offer_state {
                 OfferState::Idle => "idle",
                 OfferState::Connecting { .. } => "connecting",

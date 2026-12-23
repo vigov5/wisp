@@ -80,3 +80,30 @@ pub extern "system" fn Java_dev_vigov5_wisp_WispNative_installAndroidContext(
     // in `CONTEXT` for the life of the process.
     unsafe { ndk_context::initialize_android_context(vm_ptr, context_ptr) };
 }
+
+/// Called from Kotlin whenever the default network changes.
+#[no_mangle]
+pub extern "system" fn Java_dev_vigov5_wisp_WispNative_notifyNetworkChanged(
+    _env: JNIEnv,
+    _this_or_class: JObject,
+) {
+    crate::api::receiver::notify_network_changed();
+}
+
+/// Called from Kotlin after the Flutter engine is destroyed.
+#[no_mangle]
+pub extern "system" fn Java_dev_vigov5_wisp_WispNative_stopReceiver(
+    _env: JNIEnv,
+    _this_or_class: JObject,
+) {
+    crate::api::receiver::stop_receiver();
+}
+
+/// Called from Kotlin before each Flutter engine starts Dart.
+#[no_mangle]
+pub extern "system" fn Java_dev_vigov5_wisp_WispNative_engineStarting(
+    _env: JNIEnv,
+    _this_or_class: JObject,
+) {
+    crate::api::receiver::engine_starting();
+}

@@ -135,7 +135,8 @@ you can decline it (you just won't be able to use the USB phone-to-phone mode).
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | Fallback for Android 12 and below, where mDNS discovery requires the location permission. Wisp never reads, stores, or sends your location. |
 | `CAMERA` | Only used when you open the QR-scan screen for offline pairing. The camera is never accessed at any other time. No image is recorded or transmitted. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | To keep an active iroh transfer running when the app is in the background, so a long file send/receive is not killed by Android. |
-| `POST_NOTIFICATIONS` | To show the foreground-service notification required by Android while a transfer is running. |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `RECEIVE_BOOT_COMPLETED` | Used only if you turn on "Receive in the background" (off by default). They let Wisp receive files while it is closed and start again after the phone restarts. |
+| `POST_NOTIFICATIONS` | To show the foreground-service notification required by Android while a transfer is running or background receiving is on, and to tell you about incoming files. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Optional — if you tap the "improve background reliability" prompt, Wisp opens the system dialog so you can exempt the app from battery optimisation. We do not bypass anything without your tap. |
 | `BIND_VPN_SERVICE` (VpnService) | Only for phone-to-phone transfers over a USB cable: Wisp creates a local point-to-point tunnel across the cable (the `10.42.0.0/30` link between the two phones) to carry the encrypted transfer. It routes only that link — never your internet or app traffic — connects to no remote VPN server, and inspects/records nothing. Android shows its own consent dialog before it starts (see §3.4). |
 

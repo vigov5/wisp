@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,6 +86,86 @@ void main() {
       1,
       reason: 'and the user must not be able to answer the same offer twice',
     );
+  });
+
+  test(
+    'a sender that gives up mid-accept cannot pass it to the next',
+    () async {
+      final source = _WithdrawnAcceptSource();
+      final container = ProviderContainer(
+        overrides: [transfersServiceSourceProvider.overrideWithValue(source)],
+      );
+      addTearDown(container.dispose);
+      expect(container.read(transfersServiceProvider).offer, isNull);
+
+      source.emitIncomingOffer(senderName: 'Maya');
+      await Future<void>.delayed(Duration.zero);
+      final accept = container
+          .read(transfersServiceProvider.notifier)
+          .acceptOffer();
+      // Destinations are still being created when Maya leaves and Noor arrives.
+      source.emitCancelledTransfer(senderName: 'Maya');
+      source.emitConnecting(senderName: 'Noor');
+      source.emitIncomingOffer(senderName: 'Noor');
+      await Future<void>.delayed(Duration.zero);
+      source.finishPreparing();
+      await accept;
+
+      expect(source.acceptsSent, 0);
+      final state = container.read(transfersServiceProvider);
+      expect(state.phase, TransferSessionPhase.offerPending);
+      expect(state.offer?.displaySenderName, 'Noor');
+    },
+  );
+
+  test(
+    'a finished transfer is reported even if the next follows at once',
+    () async {
+      final source = FakeReceiverServiceSource();
+      final container = ProviderContainer(
+        overrides: [transfersServiceSourceProvider.overrideWithValue(source)],
+      );
+      addTearDown(container.dispose);
+      final seen = <String>[];
+      container.listen(transfersServiceProvider, (_, next) {
+        seen.add('${next.phase.name} ${next.offer?.displaySenderName}');
+      });
+
+      source.emitIncomingOffer(senderName: 'Maya');
+      await Future<void>.delayed(Duration.zero);
+      await container.read(transfersServiceProvider.notifier).acceptOffer();
+      source.emitCompletedTransfer(senderName: 'Maya');
+      // No `connecting` first: it is ignored while Maya's transfer still runs.
+      source.emitIncomingOffer(senderName: 'Noor');
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+      expect(seen, containsAllInOrder(['completed Maya', 'offerPending Noor']));
+      expect(seen.last, 'offerPending Noor');
+    },
+  );
+
+  test('an offer right behind a finished transfer is not lost', () async {
+    final source = FakeReceiverServiceSource();
+    final container = ProviderContainer(
+      overrides: [transfersServiceSourceProvider.overrideWithValue(source)],
+    );
+    addTearDown(container.dispose);
+    expect(container.read(transfersServiceProvider).offer, isNull);
+
+    source.emitIncomingOffer(senderName: 'Maya');
+    await Future<void>.delayed(Duration.zero);
+    await container.read(transfersServiceProvider.notifier).acceptOffer();
+    source.emitCompletedTransfer(senderName: 'Maya');
+    await Future<void>.delayed(Duration.zero);
+
+    // Inside the second for which the finish screen is held back.
+    source.emitConnecting(senderName: 'Noor');
+    source.emitIncomingOffer(senderName: 'Noor');
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+
+    final state = container.read(transfersServiceProvider);
+    expect(state.phase, TransferSessionPhase.offerPending);
+    expect(state.offer?.displaySenderName, 'Noor');
   });
 
   test('transfers service shows a connecting state before the offer', () async {
@@ -564,6 +646,7 @@ class _SlowAcceptSource extends FakeReceiverServiceSource {
     required bool accept,
     List<String> transferPaths = const [],
     String? collectionHash,
+    bool Function()? isWithdrawn,
   }) async {
     if (accept) acceptCount++;
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -590,6 +673,7 @@ class _FailingOfferResponseSource extends FakeReceiverServiceSource {
     required bool accept,
     List<String> transferPaths = const [],
     String? collectionHash,
+    bool Function()? isWithdrawn,
   }) async {
     await super.respondToOffer(accept: accept);
     if (accept && throwOnAccept) {
@@ -598,5 +682,26 @@ class _FailingOfferResponseSource extends FakeReceiverServiceSource {
     if (!accept && throwOnDecline) {
       throw Exception('respond failed');
     }
+  }
+}
+
+/// An accept that spends time preparing destinations, as Android's does, and
+/// only then answers.
+class _WithdrawnAcceptSource extends FakeReceiverServiceSource {
+  final _prepared = Completer<void>();
+  int acceptsSent = 0;
+
+  void finishPreparing() => _prepared.complete();
+
+  @override
+  Future<void> respondToOffer({
+    required bool accept,
+    List<String> transferPaths = const [],
+    String? collectionHash,
+    bool Function()? isWithdrawn,
+  }) async {
+    await _prepared.future;
+    if (isWithdrawn?.call() ?? false) return;
+    acceptsSent++;
   }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../app/app_router.dart';
 import '../../../../platform/android_media_store.dart';
@@ -11,6 +12,7 @@ import '../../../../platform/desktop_integration.dart';
 import '../../../../platform/platform_features.dart';
 import '../../../../platform/windows_context_menu.dart';
 import '../../../../src/rust/api/simple.dart' as rust_simple;
+import '../../../../platform/android/transfer_keepalive_channel.dart';
 import '../../../../theme/wisp_theme.dart';
 import '../../../../platform/rust/rendezvous_defaults.dart';
 import '../../../transfers/application/pubkey_visual.dart';
@@ -264,6 +266,40 @@ class _SettingsPageBodyState extends ConsumerState<SettingsPageBody> {
       },
     );
     return result ?? false;
+  }
+
+  Future<void> _setReceiveInBackground(bool enabled) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = ref.read(settingsControllerProvider.notifier);
+    // One prompt at a time: Android drops a permission dialog that another one
+    // covers.
+    final canNotify =
+        !enabled || (await Permission.notification.request()).isGranted;
+    final applied = await controller.setReceiveInBackground(enabled);
+    if (!applied) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text("Android didn't let Wisp run in the background."),
+        ),
+      );
+      return;
+    }
+    // Without the exemption Android may refuse to bring the service back after
+    // it kills Wisp for memory.
+    if (enabled && !await TransferKeepalive.isIgnoringBatteryOptimizations()) {
+      await TransferKeepalive.requestIgnoreBatteryOptimizations();
+    }
+    if (!canNotify) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Notifications are off, so only files from trusted devices can '
+            'arrive in the background.',
+          ),
+          action: SnackBarAction(label: 'Settings', onPressed: openAppSettings),
+        ),
+      );
+    }
   }
 
   Future<void> _saveSettings() async {
@@ -667,6 +703,19 @@ class _SettingsPageBodyState extends ConsumerState<SettingsPageBody> {
                             onChanged: (value) => ref
                                 .read(settingsControllerProvider.notifier)
                                 .setKeepScreenOnDuringTransfer(value),
+                          ),
+                        ],
+                        if (Platform.isAndroid) ...[
+                          const SizedBox(height: 18),
+                          SettingsToggleField(
+                            title: 'Receive in the background',
+                            subtitle:
+                                'Receive files even when Wisp is closed. You '
+                                'get a notification to accept or decline, '
+                                'except from trusted devices. Uses more '
+                                'battery.',
+                            value: state.settings.receiveInBackground,
+                            onChanged: _setReceiveInBackground,
                           ),
                         ],
                         const SizedBox(height: 18),

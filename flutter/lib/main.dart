@@ -12,9 +12,12 @@ import 'app/app.dart';
 import 'features/identity/identity_providers.dart';
 import 'features/receive/feature.dart';
 import 'features/saved_devices/application/saved_devices_controller.dart';
+import 'features/transfers/application/background_transfer_notifier.dart';
 import 'features/transfers/feature.dart';
+import 'features/settings/application/controller.dart';
 import 'features/settings/settings_providers.dart';
 import 'features/update/application/update_providers.dart';
+import 'platform/android/transfer_keepalive_channel.dart';
 import 'platform/desktop_integration.dart';
 import 'platform/transfer_telemetry.dart';
 import 'src/rust/api/simple.dart' as rust_simple;
@@ -60,25 +63,36 @@ Future<void> main(List<String> args) async {
   const initialSize = Size(440, 840);
   final bootstrap = await loadAppBootstrap();
   final minimizeToTray = bootstrap.initialSettings.minimizeToTray;
+  final container = ProviderContainer(
+    overrides: [
+      settingsRepositoryProvider.overrideWithValue(
+        bootstrap.settingsRepository,
+      ),
+      initialAppSettingsProvider.overrideWithValue(bootstrap.initialSettings),
+      receiverServiceSourceProvider.overrideWithValue(bootstrap.receiverSource),
+      transfersServiceSourceProvider.overrideWithValue(
+        bootstrap.receiverSource,
+      ),
+      savedDevicesRepositoryProvider.overrideWithValue(
+        bootstrap.savedDevicesRepository,
+      ),
+      updateRepositoryProvider.overrideWithValue(bootstrap.updateRepository),
+      identityStorageProvider.overrideWithValue(bootstrap.identityStorage),
+    ],
+  );
+  if (Platform.isAndroid) {
+    BackgroundTransferNotifier(container: container).start();
+    final settings = container.read(settingsControllerProvider.notifier);
+    TransferKeepalive.onListeningDisabled(
+      () => settings.setReceiveInBackground(false),
+    );
+    if (bootstrap.initialSettings.receiveInBackground) {
+      await TransferKeepalive.setListening(enabled: true);
+    }
+  }
   runApp(
-    ProviderScope(
-      overrides: [
-        settingsRepositoryProvider.overrideWithValue(
-          bootstrap.settingsRepository,
-        ),
-        initialAppSettingsProvider.overrideWithValue(bootstrap.initialSettings),
-        receiverServiceSourceProvider.overrideWithValue(
-          bootstrap.receiverSource,
-        ),
-        transfersServiceSourceProvider.overrideWithValue(
-          bootstrap.receiverSource,
-        ),
-        savedDevicesRepositoryProvider.overrideWithValue(
-          bootstrap.savedDevicesRepository,
-        ),
-        updateRepositoryProvider.overrideWithValue(bootstrap.updateRepository),
-        identityStorageProvider.overrideWithValue(bootstrap.identityStorage),
-      ],
+    UncontrolledProviderScope(
+      container: container,
       child: WispApp(initialSendPaths: sendPaths),
     ),
   );

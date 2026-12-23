@@ -46,6 +46,31 @@ class TransferKeepalive {
     await _channel.invokeMethod<void>('stop');
   }
 
+  /// Turn receiving in the background on or off: the service then stays up with
+  /// no transfer running and brings Wisp back after a reboot. Returns whether
+  /// the platform applied it. Idempotent.
+  static Future<bool> setListening({required bool enabled}) async {
+    if (!_supported) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setListening', {
+        'enabled': enabled,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Sets the handler for "Turn off" on the background-receiving notification.
+  static void onListeningDisabled(VoidCallback handler) {
+    if (!_supported) return;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onListeningDisabled') handler();
+    });
+  }
+
   /// Open the system battery-optimisation prompt for this app. The user can
   /// then accept or dismiss; the result must be observed via
   /// [isIgnoringBatteryOptimizations] on resume.

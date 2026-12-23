@@ -33,7 +33,13 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
 
   /// True from the moment an accept is taken until it has been answered.
   /// See [acceptOffer] for what a second one used to do.
-  bool _acceptInFlight = false;
+
+  /// The accept being carried out, if any. Cleared when its offer ends first,
+  /// so the next sender's offer is not mistaken for part of this one.
+  Object? _acceptInFlight;
+
+  /// Shows the finish screen that is being held back. Null when none is.
+  void Function()? _showCompleted;
   DateTime? _lastKeepaliveAt;
 
   /// How the in-flight inline-text offer was accepted (Copy/Save), or `null`
@@ -67,7 +73,11 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
           // must never regress a decision the user has already made. The path
           // itself is not lost — the `receiving` case refreshes it from every
           // progress event.
-          if (_acceptInFlight || state.phase.isPastDecision) {
+          _showCompleted?.call();
+          // Without a held offer, the past decision was for a finished transfer
+          // and this offer is new.
+          if (_acceptInFlight != null ||
+              (_incomingOffer != null && state.phase.isPastDecision)) {
             return;
           }
           final mapped = _mapIncomingOffer(event);
@@ -90,6 +100,7 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
           // sender identity (empty manifest). Ignore late/duplicate connecting
           // events once a real offer is in hand so we never regress a confirm
           // or receiving screen back to "connecting".
+          _showCompleted?.call();
           if (_incomingOffer == null) {
             var connecting = _mapIncomingOffer(event);
             // The connecting event already carries the sender's endpointId, so
@@ -184,18 +195,27 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
           // it now — the 1s delay below could see an intervening event mutate
           // `_incomingOffer`.
           final completedOffer = _incomingOffer ?? offer;
+          // Released now, not after the delay: the next sender may already be
+          // connecting, and its offer would be taken for a late event of this
+          // transfer and dropped.
+          _incomingOffer = null;
+          _transferStartTime = null;
+          void show() {
+            _showCompleted = null;
+            state = TransferSessionState.completed(
+              offer: completedOffer,
+              result: result,
+            );
+          }
+          _showCompleted = show;
           unawaited(
             Future.delayed(const Duration(milliseconds: 1000)).then((_) {
-              state = TransferSessionState.completed(
-                offer: completedOffer,
-                result: result,
-              );
-              _incomingOffer = null;
-              _transferStartTime = null;
+              if (identical(_showCompleted, show)) show();
             }),
           );
           return;
         case rust_receiver.ReceiverTransferPhase.cancelled:
+          _acceptInFlight = null;
           final offer = _mapIncomingOffer(event);
           _stopKeepalive();
           // Persist a recent-device entry even though the transfer didn't
@@ -231,6 +251,7 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
           _transferStartTime = null;
           return;
         case rust_receiver.ReceiverTransferPhase.failed:
+          _acceptInFlight = null;
           final offer = _mapIncomingOffer(event);
           _stopKeepalive();
           state = TransferSessionState.failed(
@@ -243,6 +264,7 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
           _transferStartTime = null;
           return;
         case rust_receiver.ReceiverTransferPhase.declined:
+          _acceptInFlight = null;
           _stopKeepalive();
           state = const TransferSessionState.idle();
           _incomingOffer = null;
@@ -275,23 +297,26 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
     // Guarded here rather than in the platform layer: nothing down there can
     // tell a stale batch from a live one, while up here a second accept has no
     // meaning at all.
-    if (_acceptInFlight) {
+    if (_acceptInFlight != null) {
       debugPrint('[receiver] ignoring a second accept while one is in flight');
       return;
     }
-    _acceptInFlight = true;
+    final attempt = Object();
+    _acceptInFlight = attempt;
     try {
       await _acceptOffer(
+        isWithdrawn: () => !identical(_acceptInFlight, attempt),
         textDelivery: textDelivery,
         savedText: savedText,
         offer: offer,
       );
     } finally {
-      _acceptInFlight = false;
+      if (identical(_acceptInFlight, attempt)) _acceptInFlight = null;
     }
   }
 
   Future<void> _acceptOffer({
+    required bool Function() isWithdrawn,
     TransferTextDelivery? textDelivery,
     SavedTextLocation? savedText,
     TransferIncomingOffer? offer,
@@ -328,8 +353,12 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
                 .toList(growable: false) ??
             const <String>[],
         collectionHash: offer?.collectionHash,
+        isWithdrawn: isWithdrawn,
       );
     } catch (error) {
+      // The offer's own ending is already on screen, and the state may belong
+      // to the next sender by now.
+      if (isWithdrawn()) return;
       _textDelivery = null;
       _savedText = null;
       // Deliberately not rethrown. Both callers drop the future — one is an
@@ -348,14 +377,15 @@ class TransfersServiceController extends Notifier<TransferSessionState> {
         state = const TransferSessionState.idle();
         return;
       }
-      _incomingOffer = offer;
       // A retryable failure keeps the offer on screen, which is what this
       // path always did: the sender is still waiting and Accept can be tapped
       // again. Anything else now says what went wrong — the failed phase
       // renders title, message and recovery — instead of bouncing the user
       // back to an unchanged offer card with no explanation.
       final userFacing = error is rust_error.UserFacingErrorData ? error : null;
-      state = userFacing != null && !userFacing.retryable
+      final isFinal = userFacing != null && !userFacing.retryable;
+      _incomingOffer = isFinal ? null : offer;
+      state = isFinal
           ? TransferSessionState.failed(
               offer: offer,
               errorMessage: userFacing.message,

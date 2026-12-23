@@ -93,6 +93,8 @@ class RustReceiverServiceSource implements ReceiverServiceSource {
   /// pending entries to publish (or discard, if it failed).
   bool _writingToPlatformDestinations = false;
 
+  int _acceptCount = 0;
+
   /// The `content://` URI a received file was saved to, or `null` if it hasn't
   /// finished saving yet (the Android save runs in the background after the
   /// `completed` event) or wasn't part of the last transfer. [relativePath] is
@@ -241,10 +243,12 @@ class RustReceiverServiceSource implements ReceiverServiceSource {
     required bool accept,
     List<String> transferPaths = const [],
     String? collectionHash,
+    bool Function()? isWithdrawn,
   }) async {
     // Only the default Downloads/Wisp target: a user-chosen SAF folder has no
     // equivalent of MediaStore's pending flag, so a half-written file would be
     // visible there. That case keeps writing to the cache and copying over.
+    final attempt = accept ? ++_acceptCount : _acceptCount;
     final onAndroid = androidReceiveCacheDir != null;
     final toPickedFolder = androidSaveUri != null;
     final destinations = accept && onAndroid && !toPickedFolder
@@ -253,6 +257,15 @@ class RustReceiverServiceSource implements ReceiverServiceSource {
             collectionHash: collectionHash,
           )
         : const <AndroidReceiveDestination>[];
+    if (isWithdrawn?.call() ?? false) {
+      // A newer accept has its own destinations, which this would discard.
+      if (attempt == _acceptCount) {
+        await AndroidReceiveDestinations.finish(
+          outcome: ReceiveDestinationOutcome.discard,
+        );
+      }
+      return;
+    }
     _writingToPlatformDestinations = destinations.isNotEmpty;
     if (accept && onAndroid) {
       // Which of the two receive paths runs decides whether the payload is

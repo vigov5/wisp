@@ -14,6 +14,7 @@ class AppSettings {
     this.launchAtStartup = false,
     this.keepScreenOnDuringTransfer = true,
     this.autoAcceptTrustedDevices = true,
+    this.receiveInBackground = false,
   });
 
   final String deviceName;
@@ -60,6 +61,11 @@ class AppSettings {
   /// to disable, not to enable.
   final bool autoAcceptTrustedDevices;
 
+  /// Android only. Keeps the receiver running after Wisp is closed and across
+  /// reboots. Off by default because it holds the CPU awake and needs a
+  /// permanent notification.
+  final bool receiveInBackground;
+
   AppSettings copyWith({
     String? deviceName,
     String? downloadRoot,
@@ -72,6 +78,7 @@ class AppSettings {
     bool? launchAtStartup,
     bool? keepScreenOnDuringTransfer,
     bool? autoAcceptTrustedDevices,
+    bool? receiveInBackground,
   }) {
     return AppSettings(
       deviceName: deviceName ?? this.deviceName,
@@ -89,6 +96,7 @@ class AppSettings {
           keepScreenOnDuringTransfer ?? this.keepScreenOnDuringTransfer,
       autoAcceptTrustedDevices:
           autoAcceptTrustedDevices ?? this.autoAcceptTrustedDevices,
+      receiveInBackground: receiveInBackground ?? this.receiveInBackground,
     );
   }
 
@@ -106,7 +114,8 @@ class AppSettings {
           minimizeToTray == other.minimizeToTray &&
           launchAtStartup == other.launchAtStartup &&
           keepScreenOnDuringTransfer == other.keepScreenOnDuringTransfer &&
-          autoAcceptTrustedDevices == other.autoAcceptTrustedDevices;
+          autoAcceptTrustedDevices == other.autoAcceptTrustedDevices &&
+          receiveInBackground == other.receiveInBackground;
 
   @override
   int get hashCode => Object.hash(
@@ -120,6 +129,7 @@ class AppSettings {
     launchAtStartup,
     keepScreenOnDuringTransfer,
     autoAcceptTrustedDevices,
+    receiveInBackground,
   );
 }
 
