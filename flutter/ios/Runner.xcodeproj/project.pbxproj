@@ -13,6 +13,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		A1B2C3D51E5F60718293A4B5 /* ShareIntentHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D41E5F60718293A4B5 /* ShareIntentHandler.swift */; };
+		5A7E57000000000000000001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D002000000000000A2 /* ShareViewController.swift */; };
 		B1B2C3D006000000000000A6 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D002000000000000A2 /* ShareViewController.swift */; };
 		B1B2C3D007000000000000A7 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B1B2C3D001000000000000A1 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -342,6 +343,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				5A7E57000000000000000001 /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

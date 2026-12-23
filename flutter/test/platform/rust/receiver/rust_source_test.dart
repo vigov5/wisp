@@ -5,6 +5,7 @@ import 'package:app/platform/rust/receiver/rust_source.dart';
 import 'package:app/platform/rust/rendezvous_defaults.dart';
 import 'package:app/src/rust/api/receiver.dart' as rust_receiver;
 import 'package:flutter/foundation.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -124,6 +125,58 @@ void main() {
       expect(seen.last.pairingCode.isStale, isTrue);
     },
   );
+
+  test('a receiver that cannot start does not keep saying Ready', () async {
+    final pairing =
+        StreamController<rust_receiver.ReceiverPairingState>.broadcast(
+          sync: true,
+        );
+    final transfers =
+        StreamController<rust_receiver.ReceiverTransferEvent>.broadcast(
+          sync: true,
+        );
+    final source = RustReceiverServiceSource(
+      deviceName: 'Device',
+      downloadRoot: '/gone/Documents',
+      serverUrl: 'http://127.0.0.1:8787',
+      pairingStreamFactory:
+          ({
+            serverUrl,
+            required downloadRoot,
+            required deviceName,
+            required deviceType,
+          }) => pairing.stream,
+      transferStreamFactory:
+          ({
+            serverUrl,
+            required downloadRoot,
+            required deviceName,
+            required deviceType,
+          }) => transfers.stream,
+    );
+    final states = source.watchState().listen((_) {});
+    final events = source.watchIncomingTransfers().listen((_) {});
+    addTearDown(() async {
+      await states.cancel();
+      await events.cancel();
+      await pairing.close();
+      await transfers.close();
+    });
+    await Future<void>.delayed(Duration.zero);
+    pairing.add(
+      const rust_receiver.ReceiverPairingState(code: 'ABC123', stale: false),
+    );
+
+    pairing.addError(AnyhowException('could not prepare save location'));
+    expect(source.currentState.pairingCode.isStale, isTrue);
+
+    transfers.addError(AnyhowException('could not prepare save location'));
+    pairing.addError(AnyhowException('could not prepare save location'));
+    expect(
+      source.currentState.error?.message,
+      'could not prepare save location',
+    );
+  });
 
   test(
     'updateIdentity restarts active receiver streams with new config',

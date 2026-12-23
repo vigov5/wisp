@@ -50,6 +50,7 @@ Future<AppBootstrap> loadAppBootstrap({
     randomDeviceName: randomDeviceName ?? rust_device.randomDeviceName,
     defaultDownloadRoot:
         defaultDownloadRoot ?? await resolvePreferredReceiveDownloadRoot(),
+    fixedDownloadRoot: Platform.isIOS,
   );
   final initialSettings = await repository.loadOrCreate();
   final pairingCache = PairingCacheRepository(prefs: prefs);

@@ -655,14 +655,16 @@ class _SettingsPageBodyState extends ConsumerState<SettingsPageBody> {
                             setState(() => _skipClipboardConfirm = value);
                           },
                         ),
-                        if (Platform.isAndroid) ...[
+                        if (Platform.isAndroid || Platform.isIOS) ...[
                           const SizedBox(height: 18),
                           SettingsToggleField(
                             title: 'Keep screen on while transferring',
-                            subtitle:
-                                'A sleeping screen puts Wi-Fi into power-save '
-                                'and cuts transfer speed to roughly a quarter. '
-                                'Uses more battery.',
+                            subtitle: Platform.isIOS
+                                ? 'A transfer fails if the screen locks before '
+                                      'it finishes. Uses more battery.'
+                                : 'A sleeping screen puts Wi-Fi into power-save '
+                                      'and cuts transfer speed to roughly a quarter. '
+                                      'Uses more battery.',
                             value: state.settings.keepScreenOnDuringTransfer,
                             onChanged: (value) => ref
                                 .read(settingsControllerProvider.notifier)

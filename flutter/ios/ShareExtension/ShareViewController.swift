@@ -20,6 +20,9 @@ class ShareViewController: UIViewController {
   /// Must match `ShareIntentHandler.appGroupIdentifier`.
   private let appGroupIdentifier = "group.dev.vigov5.wisp"
   private let dropBoxName = "SharedInbox"
+  /// Shares still being copied. The app may drain the drop box at any moment,
+  /// so a batch only moves there once it is complete.
+  private let stagingName = "SharedInboxStaging"
   private let textMarkerName = "_wisp_shared_text.txt"
 
   override func viewDidLoad() {
@@ -57,12 +60,12 @@ class ShareViewController: UIViewController {
     // would tear the extension down mid-copy and lose the share.
     let group = DispatchGroup()
     let lock = NSLock()
-    var collectedText: String?
+    var collectedTexts: [String] = []
 
     func recordText(_ text: String) {
       lock.lock()
       defer { lock.unlock() }
-      collectedText = text
+      collectedTexts.append(text)
     }
 
     /// Copies a provider-supplied file into the batch.
@@ -82,9 +85,9 @@ class ShareViewController: UIViewController {
       }
       var name = preferredName ?? url.lastPathComponent
       if name.isEmpty { name = url.lastPathComponent }
-      let destination = batchDir.appendingPathComponent(name)
       lock.lock()
       defer { lock.unlock() }
+      let destination = self.unusedURL(for: name, in: batchDir)
       do {
         try FileManager.default.copyItem(at: url, to: destination)
       } catch {
@@ -104,8 +107,8 @@ class ShareViewController: UIViewController {
       // loaded value — a file URL still lands in the file branch below.
       if attachment.hasItemConformingToTypeIdentifier(UTI.url) {
         group.enter()
-        attachment.loadItem(forTypeIdentifier: UTI.url, options: nil) { value, _ in
-          guard let url = value as? URL else {
+        Self.loadURL(from: attachment) { url in
+          guard let url = url else {
             group.leave()
             return
           }
@@ -136,9 +139,9 @@ class ShareViewController: UIViewController {
         }
       } else if attachment.hasItemConformingToTypeIdentifier(UTI.plainText) {
         group.enter()
-        attachment.loadItem(forTypeIdentifier: UTI.plainText, options: nil) { value, _ in
+        Self.loadText(from: attachment) { text in
           defer { group.leave() }
-          if let text = value as? String { recordText(text) }
+          if let text = text { recordText(text) }
         }
       } else if let type = attachment.registeredTypeIdentifiers.first {
         // Ask for the provider's own concrete type (public.jpeg, com.adobe.pdf,
@@ -165,9 +168,9 @@ class ShareViewController: UIViewController {
       guard let self = self, !finished else { return }
       finished = true
       lock.lock()
-      let text = collectedText
+      let text = collectedTexts.joined(separator: "\n")
       lock.unlock()
-      if let text = text, !text.isEmpty {
+      if !text.isEmpty {
         try? text.write(
           to: batchDir.appendingPathComponent(self.textMarkerName),
           atomically: true,
@@ -177,6 +180,8 @@ class ShareViewController: UIViewController {
       // Nothing landed — remove the empty batch so the app doesn't wake for it.
       if (try? FileManager.default.contentsOfDirectory(atPath: batchDir.path))?.isEmpty ?? true {
         try? FileManager.default.removeItem(at: batchDir)
+      } else {
+        self.publish(batchDir)
       }
       self.openHostApp()
       self.finish()
@@ -184,6 +189,54 @@ class ShareViewController: UIViewController {
 
     group.notify(queue: .main, execute: complete)
     DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: complete)
+  }
+
+  // `loadItem` hands over raw archived data when the sending app registered an
+  // object rather than an item. `loadObject` knows how to decode that.
+
+  private static func loadURL(
+    from attachment: NSItemProvider, completion: @escaping (URL?) -> Void
+  ) {
+    attachment.loadItem(forTypeIdentifier: UTI.url, options: nil) { value, _ in
+      if let url = value as? URL { return completion(url) }
+      _ = attachment.loadObject(ofClass: URL.self) { url, _ in completion(url) }
+    }
+  }
+
+  private static func loadText(
+    from attachment: NSItemProvider, completion: @escaping (String?) -> Void
+  ) {
+    attachment.loadItem(forTypeIdentifier: UTI.plainText, options: nil) { value, _ in
+      if let text = value as? String { return completion(text) }
+      _ = attachment.loadObject(ofClass: String.self) { text, _ in completion(text) }
+    }
+  }
+
+  /// Two attachments can carry the same name, as photos from different albums do.
+  private func unusedURL(for name: String, in directory: URL) -> URL {
+    let base = (name as NSString).deletingPathExtension
+    let ext = (name as NSString).pathExtension
+    var candidate = directory.appendingPathComponent(name)
+    var number = 2
+    while FileManager.default.fileExists(atPath: candidate.path) {
+      let next = "\(base) (\(number))"
+      candidate = directory.appendingPathComponent(ext.isEmpty ? next : "\(next).\(ext)")
+      number += 1
+    }
+    return candidate
+  }
+
+  /// Moves a finished batch to where the app looks for it.
+  private func publish(_ batchDir: URL) {
+    let dropBox = batchDir.deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent(dropBoxName, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: dropBox, withIntermediateDirectories: true)
+      try FileManager.default.moveItem(
+        at: batchDir, to: dropBox.appendingPathComponent(batchDir.lastPathComponent))
+    } catch {
+      NSLog("[wisp] could not hand over the share: \(error)")
+    }
   }
 
   /// Creates this share's batch directory in the App Group container.
@@ -203,7 +256,7 @@ class ShareViewController: UIViewController {
     let name = String(format: "%013.0f-%@", Date().timeIntervalSince1970 * 1000,
                       UUID().uuidString)
     let batchDir = container
-      .appendingPathComponent(dropBoxName, isDirectory: true)
+      .appendingPathComponent(stagingName, isDirectory: true)
       .appendingPathComponent(name, isDirectory: true)
     do {
       try fileManager.createDirectory(at: batchDir, withIntermediateDirectories: true)

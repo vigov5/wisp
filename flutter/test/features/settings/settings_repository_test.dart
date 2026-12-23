@@ -62,4 +62,25 @@ void main() {
     // the reader would mask a missing write and make "off" un-persistable.
     expect((await repo.loadOrCreate()).keepScreenOnDuringTransfer, isFalse);
   });
+
+  test('download root follows the iOS container after an app update', () async {
+    // iOS gives the app a new container path on every update. The files move
+    // with it, but a path saved by the previous version no longer exists.
+    const containers = '/var/mobile/Containers/Data/Application';
+    SharedPreferences.setMockInitialValues({
+      'settings.device_name': 'Rusty Ridge',
+      'settings.download_root': '$containers/OLD-UUID/Documents',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final repo = SettingsRepository(
+      prefs: prefs,
+      randomDeviceName: () => 'unused',
+      defaultDownloadRoot: '$containers/NEW-UUID/Documents',
+      fixedDownloadRoot: true,
+    );
+
+    final settings = await repo.loadOrCreate();
+
+    expect(settings.downloadRoot, '$containers/NEW-UUID/Documents');
+  });
 }

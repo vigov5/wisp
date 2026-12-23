@@ -226,9 +226,16 @@ pub fn watch_receiver_pairing(
             server_url: server_url.clone(),
             conflict_policy: ConflictPolicy::Rename,
         };
-        let service = ensure_receiver_service(config.clone()).await.map_err(|e| {
-            internal_user_facing_error("Couldn't start receiver service for pairing", e)
-        })?;
+        let service = match ensure_receiver_service(config.clone()).await {
+            Ok(service) => service,
+            Err(e) => {
+                let _ = updates.add_error(anyhow::Error::msg(e.clone()));
+                return Err(internal_user_facing_error(
+                    "Couldn't start receiver service for pairing",
+                    e,
+                ));
+            }
+        };
         // Enable LAN advertising BEFORE rendezvous registration. Registration
         // needs an online ticket (relay handshake) and can stall offline; the
         // receiver actor is single-threaded, so registering first would queue
@@ -322,9 +329,16 @@ pub fn start_receiver_transfer_listener(
             server_url: server_url.clone(),
             conflict_policy: ConflictPolicy::Rename,
         };
-        let service = ensure_receiver_service(config.clone()).await.map_err(|e| {
-            internal_user_facing_error("Couldn't start receiver service for incoming transfers", e)
-        })?;
+        let service = match ensure_receiver_service(config.clone()).await {
+            Ok(service) => service,
+            Err(e) => {
+                let _ = updates.add_error(anyhow::Error::msg(e.clone()));
+                return Err(internal_user_facing_error(
+                    "Couldn't start receiver service for incoming transfers",
+                    e,
+                ));
+            }
+        };
         // Enable LAN advertising before rendezvous registration — see the
         // matching note in `watch_receiver_pairing`. Offline, registration can
         // stall and would otherwise starve the SetDiscoverable that makes this
