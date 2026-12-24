@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -170,6 +171,39 @@ void main() {
     expect(find.text('AB12CD'), findsOneWidget);
     expect(find.text('Send'), findsOneWidget);
   });
+
+  testWidgets('mentions the USB cable except on iOS', (
+    WidgetTester tester,
+  ) async {
+    final container = await _buildContainer(
+      directorySizeCalculator: FakeDirectorySizeCalculator({}),
+      receiverSource: FakeReceiverServiceSource(),
+      picker: FakeSendSelectionPicker(),
+    );
+    addTearDown(container.dispose);
+    container.read(sendControllerProvider.notifier).beginDraft([
+      SendPickedFile(
+        path: '/tmp/report.pdf',
+        name: 'report.pdf',
+        sizeBytes: BigInt.from(1024),
+      ),
+    ]);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SendDraftPreview()),
+      ),
+    );
+    await _pumpPreview(tester);
+
+    expect(find.text('No nearby devices found'), findsOneWidget);
+    expect(
+      find.textContaining('cable'),
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? findsNothing
+          : findsNWidgets(3),
+    );
+  }, variant: TargetPlatformVariant.all());
 
   testWidgets('uses a stronger active Send button color', (
     WidgetTester tester,
