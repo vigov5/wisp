@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,6 +20,8 @@ import '../../application/model.dart';
 import '../../application/state.dart';
 import '../qr_scan_page.dart';
 import '../receive_code_field.dart';
+
+bool get _usbSupported => defaultTargetPlatform != TargetPlatform.iOS;
 
 class SendDestinationSelector extends ConsumerStatefulWidget {
   const SendDestinationSelector({super.key, required this.controller});
@@ -391,16 +394,22 @@ class _SendDestinationSelectorState
           hintText: 'AB12CD',
           understated: true,
         ),
-        const SizedBox(height: 18),
-        Text('USB cable', style: titleStyle),
-        const SizedBox(height: 6),
-        Text(
-          'A direct, encrypted link over the cable — no shared Wi-Fi needed. '
-          'Set up both ends, then send as usual.',
-          style: wispSans(fontSize: 12.5, color: context.wc.muted, height: 1.4),
-        ),
-        const SizedBox(height: 10),
-        const UsbStatusEntry(),
+        if (_usbSupported) ...[
+          const SizedBox(height: 18),
+          Text('USB cable', style: titleStyle),
+          const SizedBox(height: 6),
+          Text(
+            'A direct, encrypted link over the cable — no shared Wi-Fi needed. '
+            'Set up both ends, then send as usual.',
+            style: wispSans(
+              fontSize: 12.5,
+              color: context.wc.muted,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          const UsbStatusEntry(),
+        ],
       ],
     );
   }
@@ -563,9 +572,12 @@ class _NearbyStatusCard extends StatelessWidget {
     final title = isScanning
         ? 'Scanning for nearby receivers...'
         : 'No nearby devices found';
-    final subtitle = isScanning
+    final connection = _usbSupported
         ? 'Make sure both devices are on the same Wi-Fi, or connected by a USB cable.'
-        : 'Make sure both devices are on the same Wi-Fi, or connected by a USB cable. Local network access may be required.';
+        : 'Make sure both devices are on the same Wi-Fi.';
+    final subtitle = isScanning
+        ? connection
+        : '$connection Local network access may be required.';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

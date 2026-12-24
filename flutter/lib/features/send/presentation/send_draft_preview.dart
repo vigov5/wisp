@@ -45,6 +45,19 @@ class _SendDraftRoutePageState extends ConsumerState<SendDraftRoutePage> {
     });
   }
 
+  /// A share that arrives while this page is open reuses it instead of building
+  /// a new one.
+  @override
+  void didUpdateWidget(SendDraftRoutePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final files = widget.files;
+    if (identical(files, oldWidget.files) || files.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(sendControllerProvider.notifier).appendDraftItems(files);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_seeded) {

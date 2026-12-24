@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
+    show AnyhowException;
 
 import '../../../features/receive/application/pairing_cache.dart';
 import '../../../features/receive/application/state.dart';
@@ -450,12 +452,16 @@ class RustReceiverServiceSource implements ReceiverServiceSource {
           return;
         }
         debugPrint('[receiver] pairing stream generation=$generation error');
-        // Same anti-flicker rule: don't blow away a cached Ready code just
-        // because the stream errored — the next reconnect will refresh it.
-        if (_currentState.pairingCode.isAvailable) {
-          return;
-        }
-        _currentState = const ReceiverServiceState.unavailable();
+        // The transfer stream already reported why the receiver is down.
+        if (_currentState.error != null) return;
+        final shown = _currentState.pairingCode;
+        if (shown.isStale) return;
+        _currentState = shown.isAvailable
+            ? ReceiverServiceState.stale(
+                code: shown.code!,
+                expiresAt: shown.expiresAt,
+              )
+            : const ReceiverServiceState.unavailable();
         if (!_stateController.isClosed) {
           _stateController.add(_currentState);
         }
@@ -521,7 +527,7 @@ class RustReceiverServiceSource implements ReceiverServiceSource {
   }
 
   String _humanizeError(Object error) {
-    final raw = error.toString();
+    final raw = error is AnyhowException ? error.message : error.toString();
     // Trim Dart's `Instance of '…'` boilerplate when the FFI side hands us a
     // structured error that lacks a useful toString. Falls through to the raw
     // string when the message is meaningful.

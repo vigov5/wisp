@@ -1,12 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Android-only foreground-service controller. No-op on every other platform.
+/// Keeps a transfer running on phones: a foreground service on Android, a
+/// background task on iOS. No-op on every other platform.
 class TransferKeepalive {
   static const _channel = MethodChannel('dev.vigov5.wisp/transfer_keepalive');
 
   static bool get _supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static bool get _keepsAlive =>
+      _supported || (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Start the foreground service and post the ongoing notification. The
   /// service holds a partial wake lock + Wi-Fi low-latency lock for its
@@ -22,7 +26,7 @@ class TransferKeepalive {
     required String body,
     bool keepScreenOn = false,
   }) async {
-    if (!_supported) return;
+    if (!_keepsAlive) return;
     await _channel.invokeMethod<void>('start', {
       'title': title,
       'body': body,
@@ -42,7 +46,7 @@ class TransferKeepalive {
 
   /// Stop the service, release its locks, and let the screen sleep again.
   static Future<void> stop() async {
-    if (!_supported) return;
+    if (!_keepsAlive) return;
     await _channel.invokeMethod<void>('stop');
   }
 

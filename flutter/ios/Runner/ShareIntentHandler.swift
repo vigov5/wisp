@@ -25,6 +25,9 @@ enum ShareIntentHandler {
   /// Directory inside the App Group container the extension drops shares into.
   static let dropBoxName = "SharedInbox"
 
+  /// Where the extension builds a share before moving it to the drop box.
+  static let stagingName = "SharedInboxStaging"
+
   /// Reserved filename the extension uses for a plain-text/URL share.
   static let textMarkerName = "_wisp_shared_text.txt"
 
@@ -102,26 +105,43 @@ enum ShareIntentHandler {
     else { return }
 
     var paths: [String] = []
-    var text: String?
+    var texts: [String] = []
     // Oldest first, so multiple queued shares keep their order.
     for batch in batches.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
       guard
         let items = try? fileManager.contentsOfDirectory(
           at: batch, includingPropertiesForKeys: nil)
       else { continue }
+      var failed = false
       for item in items {
-        if item.lastPathComponent == textMarkerName {
-          text = (try? String(contentsOf: item, encoding: .utf8)) ?? text
+        if item.lastPathComponent == textMarkerName,
+          let text = try? String(contentsOf: item, encoding: .utf8)
+        {
+          texts.append(text)
         } else if let path = copyIntoCache(item) {
           paths.append(path)
+        } else {
+          failed = true
+          continue
         }
+        // Delivered: drop it so the next activation doesn't deliver it again.
+        try? fileManager.removeItem(at: item)
       }
-      // Drained: drop the batch so it isn't delivered twice on the next
-      // activation, and so the shared container doesn't grow without bound.
-      try? fileManager.removeItem(at: batch)
+      // An item that could not be copied (a full disk, say) stays for the next
+      // activation, but not forever.
+      if !failed || isStale(batch) {
+        try? fileManager.removeItem(at: batch)
+      }
     }
 
-    deliver(files: paths, text: text)
+    let text = texts.joined(separator: "\n")
+    // A draft holds either files or text, so text shared next to files travels
+    // as a file.
+    if !paths.isEmpty, !text.isEmpty, let path = writeTextFile(text) {
+      deliver(files: paths + [path], text: nil)
+    } else {
+      deliver(files: paths, text: text)
+    }
   }
 
   /// Drops shared copies older than a day.
@@ -131,19 +151,44 @@ enum ShareIntentHandler {
   /// cache just grows — a few shared videos or an 18 MB .ipa each time adds up.
   private static func purgeStaleCache() {
     let fileManager = FileManager.default
-    let root = fileManager.temporaryDirectory.appendingPathComponent(
-      cacheDirName, isDirectory: true)
-    guard
-      let batches = try? fileManager.contentsOfDirectory(
-        at: root, includingPropertiesForKeys: [.contentModificationDateKey])
-    else { return }
-    let cutoff = Date(timeIntervalSinceNow: -24 * 60 * 60)
-    for batch in batches {
-      let modified = (try? batch.resourceValues(forKeys: [.contentModificationDateKey]))?
-        .contentModificationDate
-      if let modified = modified, modified < cutoff {
+    var roots = [
+      fileManager.temporaryDirectory.appendingPathComponent(cacheDirName, isDirectory: true)
+    ]
+    // iOS can kill the extension mid-copy, leaving a half-built share behind.
+    if let container = fileManager.containerURL(
+      forSecurityApplicationGroupIdentifier: appGroupIdentifier)
+    {
+      roots.append(container.appendingPathComponent(stagingName, isDirectory: true))
+    }
+    for root in roots {
+      let batches =
+        (try? fileManager.contentsOfDirectory(
+          at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for batch in batches where isStale(batch) {
         try? fileManager.removeItem(at: batch)
       }
+    }
+  }
+
+  private static func isStale(_ url: URL) -> Bool {
+    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+      .contentModificationDate
+    guard let modified = modified else { return false }
+    return modified < Date(timeIntervalSinceNow: -24 * 60 * 60)
+  }
+
+  private static func writeTextFile(_ text: String) -> String? {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(cacheDirName, isDirectory: true)
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let file = directory.appendingPathComponent("Shared text.txt")
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try text.write(to: file, atomically: true, encoding: .utf8)
+      return file.path
+    } catch {
+      NSLog("[wisp] could not keep shared text: \(error)")
+      return nil
     }
   }
 
@@ -159,7 +204,7 @@ enum ShareIntentHandler {
     if initialDrained, let channel = channel {
       channel.invokeMethod("onSharedText", arguments: text)
     } else {
-      pendingText = text
+      pendingText = [pendingText, text].compactMap { $0 }.joined(separator: "\n")
     }
   }
 

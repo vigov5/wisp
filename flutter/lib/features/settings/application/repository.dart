@@ -21,11 +21,16 @@ class SettingsRepository {
     required this.prefs,
     required this.randomDeviceName,
     required this.defaultDownloadRoot,
+    this.fixedDownloadRoot = false,
   });
 
   final SharedPreferences prefs;
   final String Function() randomDeviceName;
   final String defaultDownloadRoot;
+
+  /// Ignores the stored download root. iOS moves the app's container on every
+  /// update, so a path saved by an earlier version no longer exists.
+  final bool fixedDownloadRoot;
 
   Future<AppSettings> loadOrCreate() async {
     final existing = _readExisting();
@@ -93,7 +98,9 @@ class SettingsRepository {
 
     return AppSettings(
       deviceName: prefs.getString(_deviceNameKey) ?? randomDeviceName(),
-      downloadRoot: prefs.getString(_downloadRootKey) ?? defaultDownloadRoot,
+      downloadRoot: fixedDownloadRoot
+          ? defaultDownloadRoot
+          : prefs.getString(_downloadRootKey) ?? defaultDownloadRoot,
       discoverableByDefault: prefs.getBool(_discoverableKey) ?? true,
       discoveryServerUrl:
           _normalizeUrl(prefs.getString(_serverUrlKey)) ?? defaultRendezvousUrl,

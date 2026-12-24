@@ -96,7 +96,25 @@ void main() {
     });
   });
 
-  group('on non-Android', () {
+  group('on iOS', () {
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    });
+
+    test('start and stop reach the platform', () async {
+      await TransferKeepalive.start(title: 't', body: 'b', keepScreenOn: true);
+      await TransferKeepalive.stop();
+      expect(invocations.map((call) => call.method), ['start', 'stop']);
+      expect(invocations.first.arguments['keepScreenOn'], isTrue);
+    });
+
+    test('there is no notification to update', () async {
+      await TransferKeepalive.update(title: 't', body: 'b');
+      expect(invocations, isEmpty);
+    });
+  });
+
+  group('on platforms without a keepalive', () {
     setUp(() {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     });

@@ -244,4 +244,47 @@ void main() {
     expect(find.text('Drop files to send'), findsOneWidget);
     expect(receiverSource.lastDiscoverableEnabled, isTrue);
   });
+
+  testWidgets('files shared while a draft is open are added to the draft', (
+    tester,
+  ) async {
+    final router = buildAppRouter();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialAppSettingsProvider.overrideWithValue(testAppSettings),
+          receiverServiceSourceProvider.overrideWithValue(
+            FakeReceiverServiceSource(),
+          ),
+          savedDevicesRepositoryProvider.overrideWithValue(
+            await mockSavedDevicesRepo(),
+          ),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await pumpFinite(tester);
+
+    // The same call the app makes for each share it receives.
+    Future<void> share(String name) async {
+      router.go(
+        AppRoutePaths.sendDraft,
+        extra: [
+          SendPickedFile(
+            path: '/tmp/$name',
+            name: name,
+            sizeBytes: BigInt.from(1024),
+          ),
+        ],
+      );
+      await pumpFinite(tester);
+    }
+
+    await share('first.pdf');
+    expect(find.textContaining('first.pdf'), findsWidgets);
+
+    await share('second.pdf');
+    expect(find.textContaining('first.pdf'), findsWidgets);
+    expect(find.textContaining('second.pdf'), findsWidgets);
+  });
 }
